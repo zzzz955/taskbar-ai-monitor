@@ -228,16 +228,6 @@ public class MainViewModel : INotifyPropertyChanged
         Ram.Percentage = ramPercent;
         Ram.Detail = ramDetail;
         Ram.IsWarning = ramPercent >= 90;
-
-        System.Windows.Application.Current?.Dispatcher.Invoke(() =>
-        {
-            var win = System.Windows.Application.Current.MainWindow;
-            if (win != null)
-            {
-                var hwnd = new System.Windows.Interop.WindowInteropHelper(win).Handle;
-                Win32Helper.EnsureTopmost(hwnd);
-            }
-        });
     }
 
     public void UpdateAiMetrics()

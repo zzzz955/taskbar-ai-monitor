@@ -23,7 +23,7 @@ public partial class MainWindow : Window
         Topmost = _vm.IsTopmost;
         InitTrayIcon();
 
-        // 툴팁 팝업이 작업표시줄 뒤로 가려지지 않도록 Topmost 및 Taskbar 소유권 강제
+        // WPF의 팝업 소유 관계를 유지하면서 작업표시줄 위에 표시한다.
         EventManager.RegisterClassHandler(
             typeof(System.Windows.Controls.ToolTip), 
             System.Windows.Controls.ToolTip.OpenedEvent, 
@@ -38,7 +38,6 @@ public partial class MainWindow : Window
             var source = (System.Windows.Interop.HwndSource?)PresentationSource.FromVisual(tt);
             if (source?.Handle != null && source.Handle != IntPtr.Zero)
             {
-                Win32Helper.AttachToTaskbar(source.Handle);
                 Win32Helper.EnsureTopmost(source.Handle);
             }
         }
