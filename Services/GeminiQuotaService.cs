@@ -13,6 +13,9 @@ public class GeminiQuotaService
         _config = config;
     }
 
+    // Antigravity 언어 서버에서 유료 등급의 실시간 쿼터를 받은 경우에만 true
+    public bool IsSubscribed { get; private set; }
+
     public async Task<(int Percent, string Detail)> GetQuotaAsync()
     {
         try
@@ -20,6 +23,7 @@ public class GeminiQuotaService
             var live = await AntigravityLanguageServerClient.TryFetchLiveQuotaAsync();
             if (live != null)
             {
+                IsSubscribed = live.IsPaid;
                 int percent = Math.Clamp((int)Math.Round(live.RemainingFraction * 100.0), 0, 100);
                 _lastKnownPercent = percent;
 
@@ -45,6 +49,7 @@ public class GeminiQuotaService
         }
         catch { }
 
+        IsSubscribed = false;
         return (_lastKnownPercent, _lastKnownDetail);
     }
 }

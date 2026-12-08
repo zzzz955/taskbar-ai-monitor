@@ -31,6 +31,7 @@ public class MainViewModel : INotifyPropertyChanged
 
     public ObservableCollection<MetricItem> AiMetrics { get; } = new();
     public List<DetectedAgentInfo> DetectedAgents { get; private set; } = new();
+    private List<DetectedAgentInfo> _targetAgents = new();
 
     private bool _isLocked;
     public bool IsLocked
@@ -199,23 +200,23 @@ public class MainViewModel : INotifyPropertyChanged
             targetAgents = DetectedAgents.Where(a => _config.EnabledAgents.Contains(a.Id, StringComparer.OrdinalIgnoreCase)).ToList();
         }
 
+        // 유료 구독이 확인된 에이전트만 UpdateAiMetrics에서 AiMetrics에 추가된다
+        _targetAgents = targetAgents;
         AiMetrics.Clear();
-        foreach (var agent in targetAgents)
-        {
-            var item = new MetricItem
-            {
-                Id = agent.Id,
-                Name = agent.DisplayName,
-                IconGlyph = agent.IconGlyph,
-                IconColorHex = agent.DefaultColorHex,
-                Percentage = 0,
-                Detail = $"{agent.DisplayName}: 탐색됨 (측정 중...)"
-            };
-            AiMetrics.Add(item);
-        }
 
         OnPropertyChanged(nameof(DetectedAgents));
     }
+
+    private bool IsSubscribed(string id) => id switch
+    {
+        "codex" => _codexService.IsSubscribed,
+        "claude" => _claudeService.IsSubscribed,
+        "gemini" => _geminiService.IsSubscribed,
+        "grok" => _grokService.IsSubscribed,
+        "copilot" => _copilotService.IsSubscribed,
+        "ollama" => true, // 로컬 실행이라 구독 개념 없음
+        _ => false
+    };
 
     public void UpdateSystemMetrics()
     {
@@ -232,13 +233,14 @@ public class MainViewModel : INotifyPropertyChanged
 
     public void UpdateAiMetrics()
     {
+        var targets = _targetAgents;
         Task.Run(async () =>
         {
             var updateTasks = new List<(string Id, Task<(int Percent, string Detail)> Task)>();
 
-            foreach (var metric in AiMetrics)
+            foreach (var agent in targets)
             {
-                switch (metric.Id.ToLowerInvariant())
+                switch (agent.Id)
                 {
                     case "codex":
                         updateTasks.Add(("codex", _codexService.GetQuotaAsync()));
@@ -276,9 +278,33 @@ public class MainViewModel : INotifyPropertyChanged
 
             System.Windows.Application.Current?.Dispatcher.Invoke(() =>
             {
-                foreach (var metric in AiMetrics)
+                if (!ReferenceEquals(targets, _targetAgents)) return; // 그 사이 재탐색됨
+
+                int index = 0;
+                foreach (var agent in targets)
                 {
-                    if (results.TryGetValue(metric.Id.ToLowerInvariant(), out var data))
+                    var metric = AiMetrics.FirstOrDefault(m => m.Id == agent.Id);
+
+                    // 유료 구독이 확인되지 않은 에이전트는 표시하지 않음
+                    if (!results.TryGetValue(agent.Id, out var data) || !IsSubscribed(agent.Id))
+                    {
+                        if (metric != null) AiMetrics.Remove(metric);
+                        continue;
+                    }
+
+                    if (metric == null)
+                    {
+                        metric = new MetricItem
+                        {
+                            Id = agent.Id,
+                            Name = agent.DisplayName,
+                            IconGlyph = agent.IconGlyph,
+                            IconColorHex = agent.DefaultColorHex
+                        };
+                        AiMetrics.Insert(index, metric);
+                    }
+                    index++;
+
                     {
                         int percent = data.Percent;
                         metric.Detail = data.Detail;

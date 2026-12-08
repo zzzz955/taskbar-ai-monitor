@@ -12,7 +12,27 @@ public class AntigravityLanguageServerClient
 {
     private static readonly HttpClient _httpClient = new() { Timeout = TimeSpan.FromSeconds(2) };
 
-    public record QuotaResult(double RemainingFraction, DateTime? ResetTimeUtc, string ModelLabel);
+    public record QuotaResult(double RemainingFraction, DateTime? ResetTimeUtc, string ModelLabel, bool IsPaid);
+
+    // userStatus 의 등급 정보(userTier / planInfo)에 "free" 가 있으면 무료 등급으로 판단.
+    // 등급 정보가 없으면 판별 불가이므로 유료로 간주한다.
+    private static bool IsPaidTier(JsonElement userStatus)
+    {
+        var names = new List<string?>();
+        if (userStatus.TryGetProperty("userTier", out var tier) && tier.ValueKind == JsonValueKind.Object)
+        {
+            if (tier.TryGetProperty("id", out var id) && id.ValueKind == JsonValueKind.String) names.Add(id.GetString());
+            if (tier.TryGetProperty("name", out var n) && n.ValueKind == JsonValueKind.String) names.Add(n.GetString());
+        }
+        if (userStatus.TryGetProperty("planStatus", out var ps) && ps.ValueKind == JsonValueKind.Object &&
+            ps.TryGetProperty("planInfo", out var pi) && pi.ValueKind == JsonValueKind.Object &&
+            pi.TryGetProperty("planName", out var pn) && pn.ValueKind == JsonValueKind.String)
+        {
+            names.Add(pn.GetString());
+        }
+
+        return !names.Any(s => s != null && s.Contains("free", StringComparison.OrdinalIgnoreCase));
+    }
 
     public static async Task<QuotaResult?> TryFetchLiveQuotaAsync()
     {
@@ -92,7 +112,7 @@ public class AntigravityLanguageServerClient
                     resetTime = parsedRt.ToUniversalTime();
                 }
 
-                return new QuotaResult(fraction, resetTime, label);
+                return new QuotaResult(fraction, resetTime, label, IsPaidTier(userStatus));
             }
         }
 

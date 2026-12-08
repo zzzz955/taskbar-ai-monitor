@@ -17,6 +17,9 @@ public class CodexQuotaService
     private string _lastDetail = "Codex: 측정 대기 중...";
     private bool _hasSuccessData = false;
 
+    // 사용량 API 응답의 plan_type 기준. 응답을 받지 못하면 마지막 확인값 유지
+    public bool IsSubscribed { get; private set; }
+
     public CodexQuotaService(MonitorConfig config)
     {
         _config = config;
@@ -72,6 +75,7 @@ public class CodexQuotaService
             var root = doc.RootElement;
 
             string rawPlan = root.TryGetProperty("plan_type", out var p) ? p.GetString() ?? "Pro" : "Pro";
+            IsSubscribed = !rawPlan.Equals("free", StringComparison.OrdinalIgnoreCase);
             string plan = rawPlan.ToLower() switch
             {
                 "prolite" => "Pro Lite",

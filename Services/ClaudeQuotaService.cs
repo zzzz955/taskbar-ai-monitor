@@ -23,8 +23,31 @@ public class ClaudeQuotaService
         _claudeJsonPath = Path.Combine(userProfile, ".claude.json");
     }
 
+    public bool IsSubscribed { get; private set; }
+
+    // ~/.claude/.credentials.json 의 subscriptionType 이 유료 플랜인지 확인
+    private bool ReadIsSubscribed()
+    {
+        try
+        {
+            if (!File.Exists(_credentialsPath)) return false;
+            using var doc = JsonDocument.Parse(File.ReadAllText(_credentialsPath));
+            if (doc.RootElement.TryGetProperty("claudeAiOauth", out var oauth) &&
+                oauth.TryGetProperty("subscriptionType", out var st) &&
+                st.ValueKind == JsonValueKind.String)
+            {
+                string type = st.GetString() ?? "";
+                return type.Length > 0 && !type.Equals("free", StringComparison.OrdinalIgnoreCase);
+            }
+        }
+        catch { }
+        return false;
+    }
+
     public async Task<(int Percent, string Detail)> GetQuotaAsync()
     {
+        IsSubscribed = ReadIsSubscribed();
+
         // 1. 실시간 Anthropic 공식 API 직접 호출 (중간 조기 리셋 및 실시간 쿼터 즉시 반영)
         try
         {
