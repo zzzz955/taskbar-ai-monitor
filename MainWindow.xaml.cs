@@ -13,6 +13,7 @@ public partial class MainWindow : Window
 {
     private readonly MainViewModel _vm;
     private System.Windows.Forms.NotifyIcon? _trayIcon;
+    private uint _taskbarCreatedMsg;
 
     public MainWindow()
     {
@@ -93,6 +94,19 @@ public partial class MainWindow : Window
         base.OnSourceInitialized(e);
         var hwnd = new System.Windows.Interop.WindowInteropHelper(this).Handle;
         Win32Helper.AttachToTaskbar(hwnd);
+
+        // explorer 재시작 시 작업표시줄 창이 새로 만들어져 Owner 관계가 끊기므로 다시 연결한다.
+        _taskbarCreatedMsg = Win32Helper.RegisterWindowMessage("TaskbarCreated");
+        System.Windows.Interop.HwndSource.FromHwnd(hwnd)?.AddHook(WndProc);
+    }
+
+    private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
+    {
+        if (_taskbarCreatedMsg != 0 && (uint)msg == _taskbarCreatedMsg)
+        {
+            Win32Helper.AttachToTaskbar(hwnd);
+        }
+        return IntPtr.Zero;
     }
 
     private void Window_Deactivated(object? sender, EventArgs e)

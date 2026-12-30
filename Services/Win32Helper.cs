@@ -87,6 +87,9 @@ public static class Win32Helper
     [DllImport("user32.dll", SetLastError = true)]
     public static extern IntPtr FindWindow(string lpClassName, string? lpWindowName);
 
+    [DllImport("user32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    public static extern uint RegisterWindowMessage(string lpString);
+
     public static IntPtr GetTaskbarHwnd()
     {
         var h = FindWindow("Shell_TrayWnd", null);
