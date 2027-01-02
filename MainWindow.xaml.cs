@@ -14,6 +14,7 @@ public partial class MainWindow : Window
     private readonly MainViewModel _vm;
     private System.Windows.Forms.NotifyIcon? _trayIcon;
     private uint _taskbarCreatedMsg;
+    private readonly System.Windows.Threading.DispatcherTimer _topmostTimer = new() { Interval = TimeSpan.FromSeconds(1) };
 
     public MainWindow()
     {
@@ -98,6 +99,12 @@ public partial class MainWindow : Window
         // explorer 재시작 시 작업표시줄 창이 새로 만들어져 Owner 관계가 끊기므로 다시 연결한다.
         _taskbarCreatedMsg = Win32Helper.RegisterWindowMessage("TaskbarCreated");
         System.Windows.Interop.HwndSource.FromHwnd(hwnd)?.AddHook(WndProc);
+
+        _topmostTimer.Tick += (s, args) =>
+        {
+            if (IsVisible && _vm.IsTopmost) Win32Helper.KeepAboveTaskbar(hwnd);
+        };
+        _topmostTimer.Start();
     }
 
     private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)

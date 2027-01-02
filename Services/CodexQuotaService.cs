@@ -20,6 +20,9 @@ public class CodexQuotaService
     // 사용량 API 응답의 plan_type 기준. 응답을 받지 못하면 마지막 확인값 유지
     public bool IsSubscribed { get; private set; }
 
+    // 플랜에 적용되는 한도 구간 (짧은 구간부터). Pro는 주간만, Plus는 5시간 + 주간
+    public IReadOnlyList<QuotaWindow> Windows { get; private set; } = [];
+
     public CodexQuotaService(MonitorConfig config)
     {
         _config = config;
@@ -80,32 +83,13 @@ public class CodexQuotaService
             {
                 "prolite" => "Pro Lite",
                 "pro" => "Pro",
+                "plus" => "Plus",
                 _ => rawPlan
             };
 
-            // rate_limit.primary_window
-            if (root.TryGetProperty("rate_limit", out var rateLimit) &&
-                rateLimit.TryGetProperty("primary_window", out var primaryWindow) &&
-                primaryWindow.ValueKind == JsonValueKind.Object)
+            var windows = ParseWindows(root);
+            if (windows.Count > 0)
             {
-                int usedPercent = primaryWindow.TryGetProperty("used_percent", out var up) ? up.GetInt32() : 0;
-                int remaining = Math.Clamp(100 - usedPercent, 0, 100);
-
-                string resetStr = "N/A";
-                if (primaryWindow.TryGetProperty("reset_at", out var resetAtElem))
-                {
-                    long resetAtEpoch = resetAtElem.GetInt64();
-                    var resetTime = DateTimeOffset.FromUnixTimeSeconds(resetAtEpoch).LocalDateTime;
-                    var diff = resetTime - DateTime.Now;
-
-                    string diffText = diff.TotalDays >= 1 
-                        ? $"{(int)diff.TotalDays}일 {diff.Hours}시간 뒤" 
-                        : $"{Math.Max(0, (int)diff.TotalHours)}시간 {diff.Minutes}분 뒤";
-
-                    string datePart = resetTime.Date == DateTime.Today ? "오늘 " : $"{resetTime:M월 d일} ";
-                    resetStr = $"{datePart}{resetTime:HH:mm} ({diffText})";
-                }
-
                 string credits = "";
                 if (root.TryGetProperty("credits", out var cr) &&
                     cr.TryGetProperty("balance", out var bal))
@@ -113,10 +97,9 @@ public class CodexQuotaService
                     credits = $"\n크레딧 잔액: {bal.GetString()}";
                 }
 
-                _lastPercent = remaining;
-                _lastDetail = $"Codex ({plan})\n" +
-                              $"주간 잔여량: {remaining}% (사용률: {usedPercent}%)\n" +
-                              $"초기화 예정: {resetStr}" + credits;
+                Windows = windows;
+                _lastPercent = windows[^1].Remaining;
+                _lastDetail = $"Codex ({plan})\n" + string.Join("\n", windows.Select(w => w.Describe())) + credits;
                 _hasSuccessData = true;
 
                 return (_lastPercent, _lastDetail);
@@ -128,6 +111,27 @@ public class CodexQuotaService
         }
 
         return (_lastPercent, _lastDetail);
+    }
+
+    // primary/secondary 중 어느 쪽이 주간인지는 플랜마다 다르므로 구간 길이로 구분한다
+    public static List<QuotaWindow> ParseWindows(JsonElement root)
+    {
+        var windows = new List<QuotaWindow>();
+        if (!root.TryGetProperty("rate_limit", out var rateLimit) || rateLimit.ValueKind != JsonValueKind.Object) return windows;
+
+        foreach (var name in new[] { "primary_window", "secondary_window" })
+        {
+            if (!rateLimit.TryGetProperty(name, out var w) || w.ValueKind != JsonValueKind.Object) continue;
+
+            DateTime? resetsAt = w.TryGetProperty("reset_at", out var r) && r.ValueKind == JsonValueKind.Number
+                ? DateTimeOffset.FromUnixTimeSeconds(r.GetInt64()).UtcDateTime
+                : null;
+            windows.Add(new QuotaWindow(
+                TimeSpan.FromSeconds(w.GetProperty("limit_window_seconds").GetInt64()),
+                (int)Math.Round(w.GetProperty("used_percent").GetDouble()),
+                resetsAt));
+        }
+        return windows.OrderBy(w => w.Length).ToList();
     }
 
     private async Task<(string? Json, string? Error)> FetchViaCurlAsync(string token)

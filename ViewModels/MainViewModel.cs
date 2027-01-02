@@ -218,6 +218,17 @@ public class MainViewModel : INotifyPropertyChanged
         _ => false
     };
 
+    // 5시간/주간처럼 구간이 나뉘는 에이전트의 한도 목록
+    private IReadOnlyList<QuotaWindow> GetWindows(string id) => id switch
+    {
+        "codex" => _codexService.Windows,
+        "claude" => _claudeService.Windows,
+        _ => []
+    };
+
+    private int ToDisplayPercent(int remaining) =>
+        _config.ShowRemainingQuota ? remaining : Math.Clamp(100 - remaining, 0, 100);
+
     public void UpdateSystemMetrics()
     {
         var (cpuPercent, cpuDetail) = _systemService.GetCpuUsage();
@@ -324,13 +335,19 @@ public class MainViewModel : INotifyPropertyChanged
                         if (isExhausted)
                         {
                             metric.Percentage = 0;
+                            metric.Text = "0%";
                             metric.IconColorHex = "#EF4444";
                             metric.IsWarning = true;
                         }
                         else
                         {
-                            int displayPercent = _config.ShowRemainingQuota ? percent : Math.Clamp(100 - percent, 0, 100);
+                            // 구간이 둘 이상이면 모두 표시하고, 경고 색상은 가장 적게 남은 구간 기준
+                            var windows = GetWindows(metric.Id);
+                            int displayPercent = ToDisplayPercent(windows.Count > 1 ? windows.Min(w => w.Remaining) : percent);
                             metric.Percentage = displayPercent;
+                            metric.Text = windows.Count > 1
+                                ? string.Join("\n", windows.Select(w => $"{w.ShortLabel} {ToDisplayPercent(w.Remaining)}%"))
+                                : $"{displayPercent}%";
                             metric.IconColorHex = (displayPercent == 0 || (_config.ShowRemainingQuota && displayPercent <= 10)) ? "#EF4444" : GetDefaultColor(metric.Id);
                             metric.IsWarning = _config.ShowRemainingQuota ? (displayPercent <= 10) : (displayPercent >= 90);
                         }

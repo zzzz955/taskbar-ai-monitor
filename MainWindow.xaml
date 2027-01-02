@@ -138,10 +138,10 @@
                 </ItemsControl.ItemsPanel>
                 <ItemsControl.ItemTemplate>
                     <DataTemplate>
-                        <Border Style="{StaticResource MetricItemContainer}" ToolTip="{Binding Detail}">
+                        <Border Style="{StaticResource MetricItemContainer}" Padding="5,0" ToolTip="{Binding Detail}">
                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                 <TextBlock Text="{Binding IconGlyph}" Foreground="{Binding IconColorHex}" FontSize="12" VerticalAlignment="Center" />
-                                <TextBlock Text="{Binding Text}" Foreground="#EEEEF2" FontWeight="SemiBold" FontSize="11.5" Margin="3,0,0,0" VerticalAlignment="Center" />
+                                <TextBlock Text="{Binding Text}" Foreground="#EEEEF2" FontWeight="SemiBold" FontSize="11" LineHeight="13" LineStackingStrategy="BlockLineHeight" Margin="3,0,0,0" VerticalAlignment="Center" />
                             </StackPanel>
                         </Border>
                     </DataTemplate>

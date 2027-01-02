@@ -25,6 +25,11 @@ public class ClaudeQuotaService
 
     public bool IsSubscribed { get; private set; }
 
+    // 플랜에 적용되는 한도 구간 (짧은 구간부터). five_hour가 null인 플랜은 주간만
+    public IReadOnlyList<QuotaWindow> Windows { get; private set; } = [];
+
+    private string _plan = "";
+
     // ~/.claude/.credentials.json 의 subscriptionType 이 유료 플랜인지 확인
     private bool ReadIsSubscribed()
     {
@@ -37,6 +42,7 @@ public class ClaudeQuotaService
                 st.ValueKind == JsonValueKind.String)
             {
                 string type = st.GetString() ?? "";
+                _plan = type.Length > 0 ? char.ToUpperInvariant(type[0]) + type[1..] : "";
                 return type.Length > 0 && !type.Equals("free", StringComparison.OrdinalIgnoreCase);
             }
         }
@@ -72,39 +78,8 @@ public class ClaudeQuotaService
                             using var doc = JsonDocument.Parse(respJson);
                             var root = doc.RootElement;
 
-                            if (root.TryGetProperty("seven_day", out var sevenDay) && sevenDay.ValueKind == JsonValueKind.Object)
-                            {
-                                double sevenDayUtil = sevenDay.TryGetProperty("utilization", out var u) ? u.GetDouble() : 0;
-                                int usedPercent = (int)Math.Round(sevenDayUtil);
-                                int remaining = Math.Clamp(100 - usedPercent, 0, 100);
-
-                                string resetStr = "N/A";
-                                if (sevenDay.TryGetProperty("resets_at", out var r) && DateTime.TryParse(r.GetString(), out var dt))
-                                {
-                                    var kst = dt.ToUniversalTime().AddHours(9);
-                                    var diff = dt.ToUniversalTime() - DateTime.UtcNow;
-                                    string diffText = diff.TotalDays >= 1
-                                        ? $"{(int)diff.TotalDays}일 {diff.Hours}시간 뒤"
-                                        : $"{Math.Max(0, (int)diff.TotalHours)}시간 {diff.Minutes}분 뒤";
-
-                                    string datePart = kst.Date == DateTime.Today ? "오늘 " : $"{kst:M월 d일} ";
-                                    resetStr = $"{datePart}{kst:HH:mm} ({diffText})";
-                                }
-
-                                int fiveHourUtil = 0;
-                                if (root.TryGetProperty("five_hour", out var fiveHour) && fiveHour.ValueKind == JsonValueKind.Object)
-                                {
-                                    if (fiveHour.TryGetProperty("utilization", out var fu)) fiveHourUtil = (int)Math.Round(fu.GetDouble());
-                                }
-
-                                _lastPercent = remaining;
-                                _lastDetail = $"Claude Code (Max 플랜 - 실시간 API)\n" +
-                                              $"주간 잔여량: {remaining}% (사용률: {usedPercent}%)\n" +
-                                              $"초기화 예정: {resetStr}\n" +
-                                              $"현재 5시간 세션: {fiveHourUtil}% 사용 중";
-
-                                return (_lastPercent, _lastDetail);
-                            }
+                            var windows = ParseWindows(root);
+                            if (windows.Count > 0) return Apply(windows, "실시간 API");
                         }
                     }
                 }
@@ -114,6 +89,31 @@ public class ClaudeQuotaService
 
         // 2. Fallback: 로컬 ~/.claude.json 파일 캐시 읽기
         return GetQuotaFromLocalFile();
+    }
+
+    private (int Percent, string Detail) Apply(List<QuotaWindow> windows, string source)
+    {
+        Windows = windows;
+        _lastPercent = windows[^1].Remaining;
+        _lastDetail = $"Claude Code ({_plan} 플랜 - {source})\n" + string.Join("\n", windows.Select(w => w.Describe()));
+        return (_lastPercent, _lastDetail);
+    }
+
+    public static List<QuotaWindow> ParseWindows(JsonElement root)
+    {
+        var windows = new List<QuotaWindow>();
+        foreach (var (name, length) in new[] { ("five_hour", QuotaWindow.FiveHours), ("seven_day", QuotaWindow.Week) })
+        {
+            if (!root.TryGetProperty(name, out var w) || w.ValueKind != JsonValueKind.Object) continue;
+
+            double used = w.TryGetProperty("utilization", out var u) && u.ValueKind == JsonValueKind.Number ? u.GetDouble() : 0;
+            // 5시간 세션이 시작되지 않았으면 resets_at이 null
+            DateTime? resetsAt = w.TryGetProperty("resets_at", out var r) && DateTimeOffset.TryParse(r.GetString(), out var dt)
+                ? dt.UtcDateTime
+                : null;
+            windows.Add(new QuotaWindow(length, (int)Math.Round(used), resetsAt));
+        }
+        return windows;
     }
 
     private (int Percent, string Detail) GetQuotaFromLocalFile()
@@ -128,55 +128,11 @@ public class ClaudeQuotaService
                 if (doc.RootElement.TryGetProperty("cachedUsageUtilization", out var cached) &&
                     cached.TryGetProperty("utilization", out var util))
                 {
-                    int sevenDayUtil = 0;
-                    DateTime? sevenDayReset = null;
-
-                    if (util.TryGetProperty("seven_day", out var sevenDay) && sevenDay.ValueKind == JsonValueKind.Object)
-                    {
-                        if (sevenDay.TryGetProperty("utilization", out var u)) sevenDayUtil = u.GetInt32();
-                        if (sevenDay.TryGetProperty("resets_at", out var r) && DateTime.TryParse(r.GetString(), out var dt))
-                        {
-                            sevenDayReset = dt.ToUniversalTime();
-                        }
-                    }
-
-                    int fiveHourUtil = 0;
-                    if (util.TryGetProperty("five_hour", out var fiveHour) && fiveHour.ValueKind == JsonValueKind.Object)
-                    {
-                        if (fiveHour.TryGetProperty("utilization", out var fu)) fiveHourUtil = fu.GetInt32();
-                    }
-
-                    // 초기화 시점이 지났는지 검사
-                    if (sevenDayReset.HasValue && DateTime.UtcNow >= sevenDayReset.Value)
-                    {
-                        _lastPercent = 100;
-                        _lastDetail = "Claude Code (Max)\n주간 사용량 초기화 완료 (100% 잔여)";
-                        return (_lastPercent, _lastDetail);
-                    }
-
-                    int remaining = Math.Clamp(100 - sevenDayUtil, 0, 100);
-
-                    string resetStr = "N/A";
-                    if (sevenDayReset.HasValue)
-                    {
-                        var kst = sevenDayReset.Value.AddHours(9);
-                        var diff = sevenDayReset.Value - DateTime.UtcNow;
-
-                        string diffText = diff.TotalHours >= 1
-                            ? $"{(int)diff.TotalHours}시간 {diff.Minutes}분 뒤"
-                            : $"{Math.Max(0, diff.Minutes)}분 뒤";
-
-                        string datePart = kst.Date == DateTime.Today.AddDays(1) ? "오늘 자정 00:00" : $"{kst:M월 d일 HH:mm}";
-                        resetStr = $"{datePart} ({diffText})";
-                    }
-
-                    _lastPercent = remaining;
-                    _lastDetail = $"Claude Code (Max 플랜 - 로컬 캐시)\n" +
-                                  $"주간 잔여량: {remaining}% (사용률: {sevenDayUtil}%)\n" +
-                                  $"초기화 예정: {resetStr}\n" +
-                                  $"현재 5시간 세션: {fiveHourUtil}% 사용 중";
-
-                    return (_lastPercent, _lastDetail);
+                    // 초기화 시점이 지난 구간은 캐시 값 대신 100% 잔여로 본다
+                    var windows = ParseWindows(util)
+                        .Select(w => w.ResetsAtUtc <= DateTime.UtcNow ? w with { UsedPercent = 0, ResetsAtUtc = null } : w)
+                        .ToList();
+                    if (windows.Count > 0) return Apply(windows, "로컬 캐시");
                 }
             }
         }

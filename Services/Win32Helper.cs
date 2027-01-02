@@ -90,6 +90,55 @@ public static class Win32Helper
     [DllImport("user32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
     public static extern uint RegisterWindowMessage(string lpString);
 
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern IntPtr FindWindowEx(IntPtr hWndParent, IntPtr hWndChildAfter, string lpszClass, string? lpszWindow);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr MonitorFromWindow(IntPtr hWnd, uint dwFlags);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetWindow(IntPtr hWnd, uint uCmd);
+
+    private const uint MONITOR_DEFAULTTONEAREST = 2;
+    private const uint GW_HWNDPREV = 3;
+    private const uint GW_OWNER = 4;
+    private const int WS_EX_TOPMOST = 0x00000008;
+
+    // 위젯과 같은 모니터에 있는 작업표시줄. 보조 모니터는 Shell_SecondaryTrayWnd가 따로 존재한다.
+    private static IntPtr GetTaskbarHwndFor(IntPtr windowHwnd)
+    {
+        IntPtr monitor = MonitorFromWindow(windowHwnd, MONITOR_DEFAULTTONEAREST);
+        IntPtr h = IntPtr.Zero;
+        while ((h = FindWindowEx(IntPtr.Zero, h, "Shell_SecondaryTrayWnd", null)) != IntPtr.Zero)
+        {
+            if (MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST) == monitor) return h;
+        }
+        return GetTaskbarHwnd();
+    }
+
+    // 모니터 이동/explorer 재시작으로 Owner가 어긋났거나 작업표시줄 아래로 가려졌으면 복구한다.
+    public static void KeepAboveTaskbar(IntPtr windowHwnd)
+    {
+        IntPtr taskbar = GetTaskbarHwndFor(windowHwnd);
+        if (taskbar == IntPtr.Zero) return;
+
+        if (GetWindow(windowHwnd, GW_OWNER) != taskbar)
+        {
+            AttachToTaskbar(windowHwnd);
+            return;
+        }
+
+        // 전체 화면 앱 때문에 작업표시줄이 최상위에서 내려간 동안에는 위젯도 올리지 않는다.
+        if ((GetWindowLong(taskbar, GWL_EXSTYLE) & WS_EX_TOPMOST) == 0) return;
+
+        bool buried = (GetWindowLong(windowHwnd, GWL_EXSTYLE) & WS_EX_TOPMOST) == 0;
+        for (IntPtr h = taskbar; !buried && (h = GetWindow(h, GW_HWNDPREV)) != windowHwnd;)
+        {
+            buried = h == IntPtr.Zero;
+        }
+        if (buried) EnsureTopmost(windowHwnd);
+    }
+
     public static IntPtr GetTaskbarHwnd()
     {
         var h = FindWindow("Shell_TrayWnd", null);
@@ -119,9 +168,9 @@ public static class Win32Helper
         int exStyle = GetWindowLong(windowHwnd, GWL_EXSTYLE);
         SetWindowLong(windowHwnd, GWL_EXSTYLE, exStyle | (int)WS_EX_TOOLWINDOW | (int)WS_EX_NOACTIVATE);
 
-        // 2. 작업표시줄(Shell_TrayWnd)을 Owner로 지정
+        // 2. 위젯이 놓인 모니터의 작업표시줄을 Owner로 지정
         // Win32 규칙: 소유된 창(Owned Window)은 Z-order에서 항상 소유자 창보다 위에 유지됨
-        IntPtr taskbarHwnd = GetTaskbarHwnd();
+        IntPtr taskbarHwnd = GetTaskbarHwndFor(windowHwnd);
         if (taskbarHwnd != IntPtr.Zero)
         {
             SetWindowLongPtr(windowHwnd, GWLP_HWNDPARENT, taskbarHwnd);

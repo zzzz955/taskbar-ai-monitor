@@ -8,8 +8,7 @@ Windows 작업표시줄 상단/트레이 영역에 밀착하여 **CPU / RAM 실�
 
 - **로컬 LLM 자동 탐색 및 노출 (Auto-Detection)**:
   - 시스템 PATH 및 각 에이전트의 홈 디렉터리(`~/.codex`, `~/.claude`, `~/.gemini`, `~/.grok`, `~/.copilot`, `ollama`)를 자동 탐색하여 현재 PC에 설치된 LLM만 위젯에 동적으로 노출합니다.
-  - **Codex (ChatGPT Pro)**: 실시간 쿼터 / 남은 한도 및 리셋 주기
-  - **Claude Code (Max)**: 실시간 7일 주간 쿼터 / 5시간 세션 사용량
+  - **Claude Code / Codex**: 플랜에 적용되는 한도에 따라 5시간(`5h`)·주간(`7d`) 잔여량과 초기화 예정 시각을 함께 표시
   - **Antigravity (Gemini)**: 실시간 5시간 롤링 윈도우 잔여량 / 모델 정보
   - **Grok CLI (xAI)**: 인증 계정, 활성 세션 수, 상태 모니터링
   - **GitHub Copilot CLI**: 인증 사용자, 명령 이력, 활성 상태 모니터링
